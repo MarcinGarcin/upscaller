@@ -1,0 +1,7 @@
+spring:
+  datasource:
+    driver-class-name: org.postgresql.Driver
+auth:
+  jwt:
+    private-key: /keys/jwt.pem
+    generate-if-missing: true
