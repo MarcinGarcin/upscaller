@@ -3,6 +3,8 @@ server:
 spring:
   application:
     name: api-gateway
+  codec:
+    max-in-memory-size: 25MB
   security:
     oauth2:
       resourceserver:
@@ -10,12 +12,54 @@ spring:
           jwk-set-uri: http://localhost:8081/oauth2/jwks
   cloud:
     gateway:
+      default-filters:
+        - name: RequestSize
+          args:
+            maxSize: ${gateway.max-request-bytes:27000000}
       routes:
         - id: auth-service-route
-          uri: http://localhost:8081
+          uri: ${AUTH_SERVICE_URL:http://localhost:8081}
           predicates:
             - Path=/api/v1/auth/**
         - id: task-service-route
-          uri: http://localhost:8082
+          uri: ${TASK_SERVICE_URL:http://localhost:8082}
           predicates:
             - Path=/api/v1/tasks/**
+        - id: models-route
+          uri: ${TASK_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/models/**
+        - id: system-route
+          uri: ${TASK_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/system/**
+      httpclient:
+        connect-timeout: 5000
+        response-timeout: 300s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+gateway:
+  max-request-bytes: 27000000
+  trust-forwarded-for: ${GATEWAY_TRUST_FORWARDED_FOR:false}
+  cors:
+    allowed-origins: ${GATEWAY_CORS_ORIGINS:http://localhost:3000,http://localhost:5173}
+  rate-limit:
+    enabled: ${GATEWAY_RATE_LIMIT_ENABLED:true}
+    rules:
+      - name: login
+        method: POST
+        path: /api/v1/auth/login
+        capacity: 5
+        period-seconds: 60
+        key: IP
+      - name: tasks
+        method: GET
+        path: /api/v1/tasks
+        capacity: 60
+        period-seconds: 60
+        key: IP
