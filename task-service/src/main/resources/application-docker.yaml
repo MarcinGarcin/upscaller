@@ -1,0 +1,7 @@
+# Container/production profile: PostgreSQL. Connection settings come from SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD.
+spring:
+  datasource:
+    driver-class-name: org.postgresql.Driver
+  flyway:
+    placeholders:
+      jsonType: JSONB

@@ -1,0 +1,7 @@
+# build context = this module
+**/target/
+.git
+.idea
+.vscode
+*.iml
+HELP.md
