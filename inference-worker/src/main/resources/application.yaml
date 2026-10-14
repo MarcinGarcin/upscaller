@@ -1,0 +1,73 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: inference-worker
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME:guest}
+    password: ${SPRING_RABBITMQ_PASSWORD:guest}
+    listener:
+      simple:
+        concurrency: 1
+        prefetch: 1
+        retry:
+          enabled: true
+          max-attempts: 10
+          initial-interval: 3000ms
+          multiplier: 2.0
+          max-interval: 30000ms
+      default:
+        retry:
+          enabled: true
+          max-attempts: 10
+          initial-interval: 3000ms
+          multiplier: 2.0
+          max-interval: 30000ms
+  lifecycle:
+    timeout-per-shutdown-phase: 90s
+
+management:
+  server:
+    # health/prometheus/models are served on a separate port that is never published to the host
+    # (docker-compose.dev.yml publishes it on 127.0.0.1 only), not on the main server port.
+    port: ${MANAGEMENT_PORT:8093}
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,models
+
+worker:
+  models-dir: ${WORKER_MODELS_DIR:/models}
+  intra-op-threads: ${WORKER_INTRAOP_THREADS:0}
+  max-input-pixels: 25000000
+  max-output-pixels: 100000000
+  # 1.0 = model works in 0..1, 255.0 = model works in 0..255
+  value-range: ${WORKER_VALUE_RANGE:1.0}
+  tile-size: 256
+  tile-padding: 16
+  # Pools served: fast,standard,heavy or all. Models: ids/families to load (empty = whole manifest).
+  pool: ${WORKER_POOL:all}
+  models: ${WORKER_MODELS:}
+  fallback-downgrade: ${WORKER_FALLBACK_DOWNGRADE:false}
+  quality-metrics:
+    enabled: ${WORKER_QUALITY_METRICS:false}
+    max-output-pixels: 16000000
+
+upscale:
+  topology:
+    exchange: upscale.exchange
+    dead-letter-exchange: upscale.dlx
+    results-queue: upscale.results.queue
+    queues:
+      fast: ${QUEUE_FAST:upscale.tasks.fast}
+      standard: ${QUEUE_STANDARD:upscale.tasks.standard}
+      heavy: ${QUEUE_HEAVY:upscale.tasks.heavy}
+
+minio:
+  url: ${MINIO_URL:http://localhost:9000}
+  access-key: ${MINIO_ACCESS_KEY:minioadmin}
+  secret-key: ${MINIO_SECRET_KEY:minioadmin}
+  bucket-name: upscaling-tasks
