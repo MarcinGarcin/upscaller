@@ -87,6 +87,10 @@ public class AuthService {
                 .map(GrantedAuthority::getAuthority)
                 .toList();
 
+        String scope = roles.isEmpty()
+                ? "openid profile email"
+                : "openid profile email " + String.join(" ", roles);
+
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(jwtProps.getIssuer())
                 .issuedAt(now)
@@ -96,7 +100,7 @@ public class AuthService {
                 .claim("username", user.getUsername())
                 .claim("email", user.getEmail())
                 .claim("roles", roles)
-                .claim("scope", "openid profile email")
+                .claim("scope", scope)
                 .build();
 
         String token = jwtEncoder.encode(JwtEncoderParameters.from(claims)).getTokenValue();

@@ -1,5 +1,6 @@
 package com.upscaller.auth_service.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.upscaller.auth_service.entity.UserEntity;
 import com.upscaller.auth_service.repository.UserRepository;
@@ -127,6 +128,32 @@ class AuthControllerTests {
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.access_token").exists())
                 .andExpect(jsonPath("$.expires_in").exists());
+    }
+
+    @Test
+    void login_ShouldReturnJwtWithExpectedClaims() throws Exception {
+        String responseContent = login("testuser", "testpassword123")
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        JsonNode responseNode = objectMapper.readTree(responseContent);
+        String token = responseNode.get("access_token").asText();
+        org.junit.jupiter.api.Assertions.assertNotNull(token);
+
+        String[] parts = token.split("\\.");
+        org.junit.jupiter.api.Assertions.assertEquals(3, parts.length);
+
+        String payloadJson = new String(java.util.Base64.getUrlDecoder().decode(parts[1]), java.nio.charset.StandardCharsets.UTF_8);
+        JsonNode claims = objectMapper.readTree(payloadJson);
+
+        org.junit.jupiter.api.Assertions.assertEquals("testuser", claims.get("username").asText());
+        org.junit.jupiter.api.Assertions.assertNotNull(claims.get("roles"));
+        org.junit.jupiter.api.Assertions.assertTrue(claims.get("roles").isArray());
+        org.junit.jupiter.api.Assertions.assertEquals("ROLE_USER", claims.get("roles").get(0).asText());
+
+        String scope = claims.get("scope").asText();
+        org.junit.jupiter.api.Assertions.assertTrue(scope.contains("ROLE_USER"));
+        org.junit.jupiter.api.Assertions.assertTrue(scope.contains("openid"));
     }
 
     @Test
