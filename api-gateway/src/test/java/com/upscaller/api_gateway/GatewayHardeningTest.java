@@ -36,6 +36,7 @@ import static org.mockito.Mockito.when;
         "gateway.rate-limit.rules[1].key=user",
         "gateway.cors.allowed-origins=http://localhost:3000",
         "gateway.max-request-bytes=1000",
+        "gateway.trust-forwarded-for=true",
         "spring.cloud.gateway.routes[0].id=auth",
         "spring.cloud.gateway.routes[0].uri=http://localhost:1",
         "spring.cloud.gateway.routes[0].predicates[0]=Path=/api/v1/auth/**",
@@ -152,5 +153,26 @@ class GatewayHardeningTest {
                 .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
                 .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
                 .expectBody().jsonPath("$.status").isEqualTo(503);
+    }
+
+    @Test
+    void forwardedForHeaderIsUsedForRateLimitingWhenTrusted() {
+        String testIp = "198.51.100.42";
+        for (int i = 0; i < 3; i++) {
+            client.post().uri("/api/v1/auth/login")
+                    .header("X-Forwarded-For", testIp + ", 10.0.0.1")
+                    .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                    .exchange().expectStatus().value(s -> assertNotEquals(429, s.intValue()));
+        }
+        client.post().uri("/api/v1/auth/login")
+                .header("X-Forwarded-For", testIp + ", 10.0.0.1")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                .exchange().expectStatus().isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+
+        // Different IP via X-Forwarded-For is not yet limited
+        client.post().uri("/api/v1/auth/login")
+                .header("X-Forwarded-For", "198.51.100.99")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                .exchange().expectStatus().value(s -> assertNotEquals(429, s.intValue()));
     }
 }

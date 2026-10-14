@@ -24,11 +24,11 @@ spring:
         - id: task-service-route
           uri: ${TASK_SERVICE_URL:http://localhost:8082}
           predicates:
-            - Path=/api/v1/tasks/**
+            - Path=/api/v1/tasks/**,/api/v1/tasks
         - id: models-route
           uri: ${TASK_SERVICE_URL:http://localhost:8082}
           predicates:
-            - Path=/api/v1/models/**
+            - Path=/api/v1/models/**,/api/v1/models
         - id: system-route
           uri: ${TASK_SERVICE_URL:http://localhost:8082}
           predicates:
@@ -63,3 +63,9 @@ gateway:
         capacity: 60
         period-seconds: 60
         key: IP
+      - name: upload
+        method: POST
+        path: /api/v1/tasks
+        capacity: 10
+        period-seconds: 60
+        key: USER

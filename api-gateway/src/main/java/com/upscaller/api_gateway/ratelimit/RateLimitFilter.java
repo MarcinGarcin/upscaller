@@ -65,6 +65,15 @@ public class RateLimitFilter implements GlobalFilter, Ordered {
     }
 
     private String extractIp(ServerWebExchange exchange) {
+        if (props.trustForwardedFor()) {
+            String forwarded = exchange.getRequest().getHeaders().getFirst("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) {
+                String firstIp = forwarded.split(",")[0].trim();
+                if (!firstIp.isEmpty()) {
+                    return firstIp;
+                }
+            }
+        }
         InetSocketAddress remote = exchange.getRequest().getRemoteAddress();
         return (remote != null && remote.getAddress() != null) ? remote.getAddress().getHostAddress() : "unknown";
     }
