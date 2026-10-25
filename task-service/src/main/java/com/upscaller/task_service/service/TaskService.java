@@ -45,15 +45,19 @@ public class TaskService {
      * controller); {@code modelId} is an explicit user choice of one model/method and excludes the other two;
      * {@code outputFormat} is png (null) or jpeg.
      */
-    public record Options(Profile profile, String strategy, String modelId, String outputFormat) {
-        public static final Options NONE = new Options(null, null, null, null);
+    public record Options(Profile profile, String strategy, String modelId, String outputFormat, Boolean groundTruth) {
+        public static final Options NONE = new Options(null, null, null, null, false);
 
         public Options(Profile profile, String strategy) {
-            this(profile, strategy, null, null);
+            this(profile, strategy, null, null, false);
         }
 
         public Options(Profile profile, String strategy, String modelId) {
-            this(profile, strategy, modelId, null);
+            this(profile, strategy, modelId, null, false);
+        }
+
+        public Options(Profile profile, String strategy, String modelId, String outputFormat) {
+            this(profile, strategy, modelId, outputFormat, false);
         }
     }
 
@@ -82,17 +86,41 @@ public class TaskService {
         } catch (IOException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Could not read the uploaded file");
         }
-        ImageFeatures features = analyze(data, type);
+
+        boolean groundTruth = Boolean.TRUE.equals(options.groundTruth());
+        byte[] inputData = data;
+        UploadValidator.ImageType inputType = type;
+
+        if (groundTruth) {
+            inputData = downscaleImage(data, scaleFactor);
+            inputType = UploadValidator.ImageType.PNG;
+        }
+
+        ImageFeatures features = analyze(inputData, inputType);
         RoutingDecision decision = route(features, scaleFactor, options);
 
-        String fileKey;
-        try {
-            fileKey = storageService.upload(file, type, userId);
-        } catch (Exception e) {
-            log.error("Upload to storage failed (user {})", userId, e);
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The image could not be stored; please try again later");
+        String referenceKey = null;
+        String originalKey;
+
+        if (groundTruth) {
+            try {
+                referenceKey = storageService.upload(file, type, userId);
+                originalKey = storageService.uploadBytes(inputData, inputType, userId);
+            } catch (Exception e) {
+                log.error("Upload to storage failed (user {})", userId, e);
+                if (referenceKey != null) deleteQuietly(referenceKey);
+                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The image could not be stored; please try again later");
+            }
+        } else {
+            try {
+                originalKey = storageService.upload(file, type, userId);
+            } catch (Exception e) {
+                log.error("Upload to storage failed (user {})", userId, e);
+                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The image could not be stored; please try again later");
+            }
         }
-        return persistAndPublish(features, decision, scaleFactor, userId, fileKey,
+
+        return persistAndPublish(features, decision, scaleFactor, userId, originalKey, referenceKey, groundTruth,
                 sanitizeFilename(file.getOriginalFilename()), options);
     }
 
@@ -128,12 +156,15 @@ public class TaskService {
     }
 
     private TaskCreateResponse persistAndPublish(ImageFeatures features, RoutingDecision decision, Integer scaleFactor,
-                                                 String userId, String fileKey, String originalFilename, Options options) {
+                                                 String userId, String fileKey, String referenceKey, boolean groundTruth,
+                                                 String originalFilename, Options options) {
         TaskEntity task = TaskEntity.builder()
                 .userId(userId)
                 .status(TaskStatus.PENDING)
                 .scaleFactor(scaleFactor)
                 .originalFileKey(fileKey)
+                .referenceFileKey(referenceKey)
+                .groundTruth(groundTruth)
                 .originalFilename(originalFilename)
                 .features(features)
                 .routedPool(decision.pool())
@@ -149,11 +180,12 @@ public class TaskService {
         } catch (RuntimeException e) {
             log.error("Saving task failed, removing uploaded object {}", fileKey, e);
             deleteQuietly(fileKey);
+            if (referenceKey != null) deleteQuietly(referenceKey);
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "The task could not be created");
         }
 
-        TaskMessage message = new TaskMessage(task.getId(), scaleFactor, fileKey, decision.modelId(),
-                decision.profile().name(), decision.reason(), featureMap(features), options.outputFormat());
+        TaskMessage message = new TaskMessage(task.getId(), scaleFactor, fileKey, referenceKey, groundTruth,
+                decision.modelId(), decision.profile().name(), decision.reason(), featureMap(features), options.outputFormat());
         try {
             messagePublisher.publishTask(message, decision.pool(),
                     MessagePublisherService.priorityFor(features == null ? null : features.megapixels()));
@@ -172,6 +204,7 @@ public class TaskService {
 
         return new TaskCreateResponse(task.getId(), task.getStatus().name(), "Task created and queued for processing");
     }
+
 
     private void deleteQuietly(String key) {
         try {
@@ -203,7 +236,8 @@ public class TaskService {
             log.error("Upload to storage failed (retry of task {})", taskId, e);
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The image could not be stored; please try again later");
         }
-        return persistAndPublish(features, decision, old.getScaleFactor(), userId, key, old.getOriginalFilename(), options);
+        return persistAndPublish(features, decision, old.getScaleFactor(), userId, key, old.getReferenceFileKey(),
+                Boolean.TRUE.equals(old.getGroundTruth()), old.getOriginalFilename(), options);
     }
 
     /** Maps a storage failure to a meaningful API error (missing object vs. backend down). */
@@ -250,6 +284,51 @@ public class TaskService {
 
     public String originalContentType(UUID taskId, String userId) {
         return typeOfKey(owned(taskId, userId).getOriginalFileKey()).contentType;
+    }
+
+    /** Streams the uploaded high-resolution reference image (ground truth mode, TH-08). */
+    public InputStream downloadReference(UUID taskId, String userId) {
+        TaskEntity task = owned(taskId, userId);
+        String key = task.getReferenceFileKey();
+        if (key == null) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "No reference image for task " + taskId);
+        }
+        try {
+            return storageService.download(key);
+        } catch (Exception e) {
+            throw storageError("reference image of task " + taskId, e);
+        }
+    }
+
+    public String referenceContentType(UUID taskId, String userId) {
+        String key = owned(taskId, userId).getReferenceFileKey();
+        if (key == null) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "No reference image for task " + taskId);
+        }
+        return typeOfKey(key).contentType;
+    }
+
+    byte[] downscaleImage(byte[] data, int scaleFactor) {
+        try {
+            java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(data));
+            if (img == null) {
+                return data;
+            }
+            int targetW = Math.max(1, img.getWidth() / scaleFactor);
+            int targetH = Math.max(1, img.getHeight() / scaleFactor);
+            java.awt.image.BufferedImage downscaled = new java.awt.image.BufferedImage(targetW, targetH,
+                    img.getColorModel().hasAlpha() ? java.awt.image.BufferedImage.TYPE_INT_ARGB : java.awt.image.BufferedImage.TYPE_INT_RGB);
+            java.awt.Graphics2D g = downscaled.createGraphics();
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g.drawImage(img, 0, 0, targetW, targetH, null);
+            g.dispose();
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(downscaled, "png", baos);
+            return baos.toByteArray();
+        } catch (Exception e) {
+            log.warn("Downscaling for ground truth failed: {}", e.getMessage());
+            return data;
+        }
     }
 
     private TaskEntity owned(UUID taskId, String userId) {

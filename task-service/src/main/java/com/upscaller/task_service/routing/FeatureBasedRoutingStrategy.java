@@ -6,13 +6,14 @@ import org.springframework.stereotype.Component;
 import java.util.Optional;
 
 /**
- * Rule-based routing on image features; thresholds come from {@code routing.feature.*}. Rules in order:
+ * Rule-based routing on image features; thresholds come from {@code routing.feature.*} (TH-05). Rules in order:
  * <ol>
  *   <li>unknown features -> default compact model</li>
  *   <li>tiny image, or very flat and edge-free -> bicubic on the fast pool</li>
  *   <li>illustration-like (flat, small palette) -> anime model</li>
  *   <li>large images -> compact (tiled) on the standard pool, never heavy</li>
- *   <li>detailed or noisy photos -> quality model on the heavy pool</li>
+ *   <li>compressed/blocky images (high JPEG blockiness) -> compact model trained on real-world artifacts</li>
+ *   <li>detailed or noisy photos -> quality model on heavy pool (unless blurry via Laplacian variance)</li>
  *   <li>otherwise compact on the standard pool</li>
  * </ol>
  * Alpha-carrying images only go to engines that support alpha.
@@ -53,7 +54,15 @@ public class FeatureBasedRoutingStrategy extends BaseRoutingStrategy {
             return pick("compact", scale, f, String.format("large image (%.1f MP >= %.1f): tiled standard",
                     f.megapixels(), cfg.getLargeMegapixels()));
         }
+        if (f.jpegBlockiness() >= cfg.getBlockinessThreshold()) {
+            return pick("compact", scale, f, String.format("compressed / blocky image (blockiness=%.2f >= %.2f): Real-ESRGAN compact",
+                    f.jpegBlockiness(), cfg.getBlockinessThreshold()));
+        }
         if (f.edgeDensity() >= cfg.getHeavyEdgeDensity() || f.noiseEstimate() >= cfg.getHeavyNoise()) {
+            if (f.laplacianVariance() < cfg.getBlurryLaplacianVariance()) {
+                return pick("compact", scale, f, String.format("blurry details (laplacian=%.1f < %.1f): avoiding quality",
+                        f.laplacianVariance(), cfg.getBlurryLaplacianVariance()));
+            }
             return pick("quality", scale, f, String.format("detailed photo (edges=%.3f, noise=%.1f)",
                     f.edgeDensity(), f.noiseEstimate()));
         }

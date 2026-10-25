@@ -34,6 +34,10 @@ public class TaskResponse {
     private QualityReport quality;
     private Long resultSizeBytes;
     private String requestedProfile;
+    private String workerId;
+    private Instant startedAt;
+    private Instant completedAt;
+    private Boolean groundTruth;
     private String errorMessage;
 
     public TaskResponse(TaskEntity entity) {
@@ -61,6 +65,10 @@ public class TaskResponse {
         this.quality = entity.getQuality();
         this.resultSizeBytes = entity.getResultSizeBytes();
         this.requestedProfile = entity.getRequestedProfile();
+        this.workerId = entity.getWorkerId();
+        this.startedAt = entity.getStartedAt();
+        this.completedAt = entity.getCompletedAt();
+        this.groundTruth = entity.getGroundTruth();
         this.errorMessage = entity.getErrorMessage();
     }
 }

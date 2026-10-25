@@ -22,6 +22,7 @@ public interface TaskRepository extends JpaRepository<TaskEntity, UUID> {
     List<TaskEntity> findByStatusInAndUpdatedAtBefore(java.util.Collection<TaskStatus> statuses, java.time.Instant cutoff);
     List<TaskEntity> findByStatusAndUpdatedAtAfter(TaskStatus status, java.time.Instant since);
     long countByStatus(TaskStatus status);
+    long countByStatusAndRoutedPool(TaskStatus status, String routedPool);
 
     // Only updates tasks that are not already in a final state.
     // Uses fully qualified enum constants (not string literals) for an @Enumerated(STRING) field.

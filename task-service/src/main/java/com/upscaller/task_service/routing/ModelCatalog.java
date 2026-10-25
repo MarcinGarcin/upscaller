@@ -60,6 +60,18 @@ public class ModelCatalog {
             log.warn("Manifest {} not found; using built-in catalogue", f);
         }
         models = defaults();
+        checkRoutedFamilies();
+    }
+
+    void checkRoutedFamilies() {
+        if (props != null && props.getPoolByFamily() != null) {
+            for (String family : props.getPoolByFamily().keySet()) {
+                boolean present = models.stream().anyMatch(m -> m.family().equalsIgnoreCase(family));
+                if (!present) {
+                    log.warn("Routed family '{}' is not present in the model manifest (path: {})", family, props.getManifestPath());
+                }
+            }
+        }
     }
 
     static List<ModelInfo> defaults() {

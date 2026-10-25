@@ -66,6 +66,12 @@ public class RoutingProperties {
         /** Photos with this much detail or noise benefit from the quality model. */
         private double heavyEdgeDensity = 0.08;
         private double heavyNoise = 4.0;
+        /** Highly compressed/blocky images: Real-ESRGAN compact is trained on artifacts (TH-05). */
+        private double blockinessThreshold = 0.4;
+        /** Blurry images (low Laplacian variance): avoid heavy models which amplify blur. */
+        private double blurryLaplacianVariance = 30.0;
+        /** Detailed, high-entropy images benefit from the quality pool. */
+        private double heavyEntropy = 6.8;
     }
 
     @Data
@@ -77,5 +83,7 @@ public class RoutingProperties {
         /** Never downgrade a task whose user explicitly asked for QUALITY. */
         private boolean protectExplicitQuality = true;
         private long cacheTtlMs = 1500;
+        /** Maximum expected worker replicas per pool for adaptive management (TH-02). */
+        private Map<String, Integer> maxReplicas = Map.of("fast", 10, "standard", 5, "heavy", 3);
     }
 }

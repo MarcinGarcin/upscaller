@@ -58,19 +58,20 @@ public class TaskController {
             @RequestParam(value = "strategy", required = false) String strategy,
             @RequestParam(value = "modelId", required = false) String modelId,
             @RequestParam(value = "outputFormat", required = false) String outputFormat,
+            @RequestParam(value = "groundTruth", required = false, defaultValue = "false") Boolean groundTruth,
             @AuthenticationPrincipal Jwt jwt) {
         String userId = jwt.getSubject();
         if (scaleFactor == null || (scaleFactor != 2 && scaleFactor != 4)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "scaleFactor must be 2 or 4");
         }
         UploadValidator.ImageType type = uploadValidator.validate(file);
-        TaskService.Options options = withFormat(parseOptions(profile, strategy, modelId, jwt), outputFormat);
+        TaskService.Options options = withFormat(parseOptions(profile, strategy, modelId, jwt), outputFormat, groundTruth);
         TaskCreateResponse response = taskService.createTask(file, type, scaleFactor, userId, options);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
     }
 
     /** png (default) or jpeg; WebP output is not offered (the JVM has no WebP encoder). */
-    private static TaskService.Options withFormat(TaskService.Options o, String outputFormat) {
+    private static TaskService.Options withFormat(TaskService.Options o, String outputFormat, Boolean groundTruth) {
         String f = null;
         if (outputFormat != null && !outputFormat.isBlank()) {
             switch (outputFormat.trim().toLowerCase(java.util.Locale.ROOT)) {
@@ -80,7 +81,7 @@ public class TaskController {
                         "outputFormat must be png or jpeg (WebP output is not supported)");
             }
         }
-        return new TaskService.Options(o.profile(), o.strategy(), o.modelId(), f);
+        return new TaskService.Options(o.profile(), o.strategy(), o.modelId(), f, Boolean.TRUE.equals(groundTruth));
     }
 
     private TaskService.Options parseOptions(String profile, String strategy, String modelId, Jwt jwt) {
@@ -119,7 +120,7 @@ public class TaskController {
             @RequestParam(value = "modelId", required = false) String modelId,
             @RequestParam(value = "outputFormat", required = false) String outputFormat,
             @AuthenticationPrincipal Jwt jwt) {
-        TaskService.Options options = withFormat(parseOptions(profile, strategy, modelId, jwt), outputFormat);
+        TaskService.Options options = withFormat(parseOptions(profile, strategy, modelId, jwt), outputFormat, false);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(taskService.retry(taskId, jwt.getSubject(), options));
     }
 
@@ -135,6 +136,14 @@ public class TaskController {
         String type = taskService.originalContentType(taskId, userId);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(type))
                 .body(new InputStreamResource(taskService.downloadOriginal(taskId, userId)));
+    }
+
+    @GetMapping("/{taskId}/reference")
+    public ResponseEntity<InputStreamResource> reference(@PathVariable UUID taskId, @AuthenticationPrincipal Jwt jwt) {
+        String userId = jwt.getSubject();
+        String type = taskService.referenceContentType(taskId, userId);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(type))
+                .body(new InputStreamResource(taskService.downloadReference(taskId, userId)));
     }
 
     /** Server-sent events: the current state, then one event per change until the task is final. */

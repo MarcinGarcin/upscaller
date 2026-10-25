@@ -53,7 +53,14 @@ public class TaskEntity {
     private String requestedProfile;
     @JdbcTypeCode(SqlTypes.JSON)
     private QualityReport quality;
-    
+
+    // --- worker execution & ground truth (TH-06, TH-08) ---
+    private Instant startedAt;
+    private Instant completedAt;
+    private String workerId;
+    private Boolean groundTruth;
+    private String referenceFileKey;
+
     @CreationTimestamp
     private Instant createdAt;
     

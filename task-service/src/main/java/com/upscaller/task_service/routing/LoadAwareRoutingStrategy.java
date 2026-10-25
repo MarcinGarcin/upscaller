@@ -1,6 +1,9 @@
 package com.upscaller.task_service.routing;
 
 import com.upscaller.task_service.analysis.ImageFeatures;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -10,12 +13,13 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Decorates {@link FeatureBasedRoutingStrategy}: if the preferred pool's estimated wait
- * ({@code queueDepth x avgCost / consumers}) exceeds {@code routing.load-aware.wait-threshold-ms},
+ * ({@code (queueDepth + inFlight) x avgCost / consumers}) exceeds {@code routing.load-aware.wait-threshold-ms},
  * the task moves to a cheaper model on a pool that is not overloaded.
  * <p>
  * Anti-flapping: a pool becomes "overloaded" above the threshold and only recovers below
  * {@code threshold x hysteresis-ratio}. Explicit QUALITY requests are never downgraded
  * (unless {@code protect-explicit-quality=false}).
+ * Tracks metrics and autoscaler maxReplicas context (TH-02, TH-06).
  */
 @Component
 public class LoadAwareRoutingStrategy implements RoutingStrategy {
@@ -23,12 +27,20 @@ public class LoadAwareRoutingStrategy implements RoutingStrategy {
     private final FeatureBasedRoutingStrategy delegate;
     private final ModelCatalog catalog;
     private final RoutingProperties.LoadAware cfg;
+    private final MeterRegistry meterRegistry;
     private final Set<String> overloaded = ConcurrentHashMap.newKeySet();
 
-    public LoadAwareRoutingStrategy(FeatureBasedRoutingStrategy delegate, ModelCatalog catalog, RoutingProperties props) {
+    @Autowired
+    public LoadAwareRoutingStrategy(FeatureBasedRoutingStrategy delegate, ModelCatalog catalog,
+                                   RoutingProperties props, @Autowired(required = false) MeterRegistry meterRegistry) {
         this.delegate = delegate;
         this.catalog = catalog;
         this.cfg = props.getLoadAware();
+        this.meterRegistry = meterRegistry;
+    }
+
+    public LoadAwareRoutingStrategy(FeatureBasedRoutingStrategy delegate, ModelCatalog catalog, RoutingProperties props) {
+        this(delegate, catalog, props, null);
     }
 
     @Override
@@ -84,8 +96,19 @@ public class LoadAwareRoutingStrategy implements RoutingStrategy {
                     + "' overloaded but no better alternative");
         }
         long cost = Math.round(catalog.costMs(best, mp));
-        String reason = String.format("load-aware: pool '%s' estimated wait %s > %.0f ms; downgraded %s -> %s (%s)",
-                base.pool(), fmt(baseWait), cfg.getWaitThresholdMs(), base.modelId(), best.id(), base.reason());
+        int max = cfg.getMaxReplicas() != null ? cfg.getMaxReplicas().getOrDefault(preferred.pool(), Integer.MAX_VALUE) : Integer.MAX_VALUE;
+        String maxNote = preferred.consumers() >= max ? " (pool hit maxReplicas " + max + ")" : "";
+        String reason = String.format("load-aware: pool '%s' estimated wait %s > %.0f ms%s; downgraded %s -> %s (%s)",
+                base.pool(), fmt(baseWait), cfg.getWaitThresholdMs(), maxNote, base.modelId(), best.id(), base.reason());
+
+        if (meterRegistry != null && !best.id().equals(base.modelId())) {
+            Counter.builder("routing.downgrades.total")
+                    .tags("from", base.modelId(), "to", best.id())
+                    .description("Total number of load-aware model downgrades")
+                    .register(meterRegistry)
+                    .increment();
+        }
+
         return new RoutingDecision(catalog.poolOf(best), best.id(), ModelCatalog.profileOf(best), reason, cost, name());
     }
 
