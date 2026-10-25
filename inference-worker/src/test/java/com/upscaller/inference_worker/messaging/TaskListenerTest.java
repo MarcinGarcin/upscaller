@@ -29,9 +29,10 @@ class TaskListenerTest {
         listener.onTask(task);
 
         InOrder o = inOrder(publisher);
-        o.verify(publisher).publishProcessing(task.getTaskId());
-        o.verify(publisher).publishCompleted(task.getTaskId(), "results/x.png", "compact-x2", 123, q, 999);
-        verify(publisher, never()).publishFailed(any(), any());
+        o.verify(publisher).publishProcessing(eq(task.getTaskId()), any(), any());
+        o.verify(publisher).publishCompleted(eq(task.getTaskId()), eq("results/x.png"), eq("compact-x2"),
+                eq(123L), eq(q), eq(999L), any(), any(), any());
+        verify(publisher, never()).publishFailed(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -40,9 +41,9 @@ class TaskListenerTest {
 
         listener.onTask(task);
 
-        verify(publisher).publishProcessing(task.getTaskId());
-        verify(publisher).publishFailed(task.getTaskId(), "bad image");
-        verify(publisher, never()).publishCompleted(any(), any(), any(), anyLong(), any(), anyLong());
+        verify(publisher).publishProcessing(eq(task.getTaskId()), any(), any());
+        verify(publisher).publishFailed(eq(task.getTaskId()), eq("bad image"), any(), any(), any());
+        verify(publisher, never()).publishCompleted(any(), any(), any(), anyLong(), any(), anyLong(), any(), any(), any());
     }
 
     @Test

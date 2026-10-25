@@ -1,13 +1,17 @@
 package com.upscaller.inference_worker.dto;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.Instant;
 import java.util.UUID;
 
 @Data
+@Builder
 @NoArgsConstructor
 @AllArgsConstructor
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -20,6 +24,12 @@ public class ResultMessage {
     private String modelId;
     /** Wall-clock processing time in the worker. */
     private Long processingMs;
+    /** Identification of the worker pod/instance (hostname). */
+    private String workerId;
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    private Instant startedAt;
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    private Instant completedAt;
     private QualityReport quality;
     /** Size of the stored result PNG. */
     private Long resultSizeBytes;

@@ -46,9 +46,8 @@ public class OnnxUpscaleEngine implements UpscaleEngine, AutoCloseable {
         }
         try {
             OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
-            if (props.getIntraOpThreads() > 0) {
-                opts.setIntraOpNumThreads(props.getIntraOpThreads());
-            }
+            int intraThreads = props.effectiveIntraOpThreads();
+            opts.setIntraOpNumThreads(intraThreads);
             if (props.getInterOpThreads() > 0) {
                 opts.setInterOpNumThreads(props.getInterOpThreads());
             }

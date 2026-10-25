@@ -15,7 +15,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 class MessageContractTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = new ObjectMapper()
+            .findAndRegisterModules()
+            .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     private void roundTrip(String file, Class<?> type) throws IOException {
         JsonNode golden = mapper.readTree(new File("../contracts/" + file));

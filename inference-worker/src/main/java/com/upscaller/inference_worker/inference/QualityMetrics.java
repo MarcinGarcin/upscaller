@@ -5,12 +5,15 @@ import com.upscaller.inference_worker.dto.QualityReport;
 import java.awt.image.BufferedImage;
 
 /**
- * Full-reference (vs. bicubic) and round-trip quality metrics on the luma channel (T-109).
+ * Full-reference (vs. bicubic, and vs. ground truth if available), round-trip,
+ * and no-reference quality metrics on the luma channel (T-109, TH-06, TH-08).
  * <ul>
  *   <li>PSNR = 10·log10(255² / MSE), capped at {@link #MAX_DB} for identical images.</li>
  *   <li>SSIM = mean over 8x8 windows (stride 4) of
  *       ((2μxμy+C1)(2σxy+C2)) / ((μx²+μy²+C1)(σx²+σy²+C2)), C1=(0.01·255)², C2=(0.03·255)².</li>
  *   <li>Round trip: the result is box-averaged by the scale factor back to input size and compared to the input.</li>
+ *   <li>Reference: PSNR and SSIM computed against the original high-resolution reference image.</li>
+ *   <li>No-reference: output Laplacian variance (sharpness), edge density, and noise estimate.</li>
  * </ul>
  */
 public final class QualityMetrics {
@@ -18,11 +21,16 @@ public final class QualityMetrics {
     public static final double MAX_DB = 100.0;
     private static final double C1 = Math.pow(0.01 * 255, 2);
     private static final double C2 = Math.pow(0.03 * 255, 2);
+    private static final double EDGE_THRESHOLD = 100.0;
 
     private QualityMetrics() {
     }
 
     public static QualityReport compute(BufferedImage input, BufferedImage result, int scale, BufferedImage bicubicBaseline) {
+        return compute(input, result, scale, bicubicBaseline, null);
+    }
+
+    public static QualityReport compute(BufferedImage input, BufferedImage result, int scale, BufferedImage bicubicBaseline, BufferedImage reference) {
         float[] resLuma = luma(result);
         float[] bicLuma = luma(bicubicBaseline);
         int ow = result.getWidth();
@@ -31,9 +39,32 @@ public final class QualityMetrics {
         float[] inLuma = luma(input);
         int iw = input.getWidth();
         int ih = input.getHeight();
-        return new QualityReport(
-                round(psnr(resLuma, bicLuma)), round(ssim(resLuma, bicLuma, ow, oh)),
-                round(psnr(down, inLuma)), round(ssim(down, inLuma, iw, ih)));
+
+        Double psnrRef = null;
+        Double ssimRef = null;
+        if (reference != null) {
+            float[] refLuma = luma(reference);
+            if (reference.getWidth() == ow && reference.getHeight() == oh) {
+                psnrRef = round(psnr(resLuma, refLuma));
+                ssimRef = round(ssim(resLuma, refLuma, ow, oh));
+            }
+        }
+
+        double lapVar = round(laplacianVariance(resLuma, ow, oh));
+        double edgeDen = round(edgeDensity(resLuma, ow, oh));
+        double noiseEst = round(noise(resLuma, ow, oh));
+
+        return QualityReport.builder()
+                .psnrVsBicubic(round(psnr(resLuma, bicLuma)))
+                .ssimVsBicubic(round(ssim(resLuma, bicLuma, ow, oh)))
+                .psnrRoundTrip(round(psnr(down, inLuma)))
+                .ssimRoundTrip(round(ssim(down, inLuma, iw, ih)))
+                .psnrVsReference(psnrRef)
+                .ssimVsReference(ssimRef)
+                .outputLaplacianVariance(lapVar)
+                .outputEdgeDensity(edgeDen)
+                .outputNoiseEstimate(noiseEst)
+                .build();
     }
 
     private static double round(double v) {
@@ -148,5 +179,60 @@ public final class QualityMetrics {
         vb /= cnt;
         cov /= cnt;
         return ((2 * ma * mb + C1) * (2 * cov + C2)) / ((ma * ma + mb * mb + C1) * (va + vb + C2));
+    }
+
+    public static double laplacianVariance(float[] g, int w, int h) {
+        if (w < 3 || h < 3) {
+            return 0;
+        }
+        double sum = 0;
+        double sumSq = 0;
+        long n = 0;
+        for (int y = 1; y < h - 1; y++) {
+            for (int x = 1; x < w - 1; x++) {
+                int i = y * w + x;
+                double l = g[i - w] + g[i + w] + g[i - 1] + g[i + 1] - 4.0 * g[i];
+                sum += l;
+                sumSq += l * l;
+                n++;
+            }
+        }
+        double mean = sum / n;
+        return sumSq / n - mean * mean;
+    }
+
+    public static double edgeDensity(float[] g, int w, int h) {
+        if (w < 3 || h < 3) {
+            return 0;
+        }
+        long edges = 0;
+        for (int y = 1; y < h - 1; y++) {
+            for (int x = 1; x < w - 1; x++) {
+                int i = y * w + x;
+                float gx = -g[i - w - 1] + g[i - w + 1] - 2 * g[i - 1] + 2 * g[i + 1] - g[i + w - 1] + g[i + w + 1];
+                float gy = -g[i - w - 1] - 2 * g[i - w] - g[i - w + 1] + g[i + w - 1] + 2 * g[i + w] + g[i + w + 1];
+                if (Math.sqrt(gx * gx + gy * gy) > EDGE_THRESHOLD) {
+                    edges++;
+                }
+            }
+        }
+        return edges / ((double) (w - 2) * (h - 2));
+    }
+
+    public static double noise(float[] g, int w, int h) {
+        if (w < 3 || h < 3) {
+            return 0;
+        }
+        double sum = 0;
+        for (int y = 1; y < h - 1; y++) {
+            for (int x = 1; x < w - 1; x++) {
+                int i = y * w + x;
+                double r = g[i - w - 1] - 2 * g[i - w] + g[i - w + 1]
+                        - 2 * g[i - 1] + 4 * g[i] - 2 * g[i + 1]
+                        + g[i + w - 1] - 2 * g[i + w] + g[i + w + 1];
+                sum += Math.abs(r);
+            }
+        }
+        return Math.sqrt(Math.PI / 2) * sum / (6.0 * (double) (w - 2) * (h - 2));
     }
 }

@@ -39,12 +39,14 @@ public class ModelRegistry {
     private final WorkerProperties props;
     private final ObjectMapper objectMapper;
     private final Map<String, Registered> engines = new LinkedHashMap<>();
+    private volatile boolean healthy = false;
 
     @PostConstruct
     public void init() {
+        List<String> effective = props.effectiveModels();
         for (ModelInfo info : readManifest()) {
-            if (!info.matches(props.getModels())) {
-                log.info("Model {} not selected for this worker (worker.models={})", info.id(), props.getModels());
+            if (!info.matches(effective)) {
+                log.info("Model {} not selected for this worker (effectiveModels={})", info.id(), effective);
                 continue;
             }
             if (info.isClassical()) {
@@ -68,6 +70,14 @@ public class ModelRegistry {
             }
         }
         log.info("Loaded {} engines: {}", engines.size(), engines.keySet());
+        healthy = !engines.isEmpty();
+        if (!healthy) {
+            log.warn("No engines loaded for worker with pool={}", props.getPool());
+        }
+    }
+
+    public boolean isHealthy() {
+        return healthy;
     }
 
     List<ModelInfo> readManifest() {

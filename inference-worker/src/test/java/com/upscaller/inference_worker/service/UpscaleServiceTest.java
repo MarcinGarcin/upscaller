@@ -70,7 +70,7 @@ class UpscaleServiceTest {
 
         assertEquals("results/" + t.getTaskId() + ".png", r.resultKey());
         assertEquals("compact-x2", r.modelId());
-        assertNull(r.quality(), "metrics are off by default");
+        assertNotNull(r.quality(), "metrics are on by default (TH-08)");
         verify(selector).select("compact-x2", Profile.QUALITY, 2);
         ArgumentCaptor<byte[]> bytes = ArgumentCaptor.forClass(byte[].class);
         verify(storage).upload(eq(r.resultKey()), bytes.capture(), eq("image/png"));
