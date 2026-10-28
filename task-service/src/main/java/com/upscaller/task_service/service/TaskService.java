@@ -308,20 +308,93 @@ public class TaskService {
         return typeOfKey(key).contentType;
     }
 
+    /**
+     * Separable anti-aliased Keys bicubic (a = -0.5) downsampler with pixel-centre mapping
+     * {@code src = (dst + 0.5) * scale - 0.5} and widened kernel support {@code 2 * scale},
+     * matching Pillow's {@code Image.resize(..., BICUBIC)} and {@code ClassicalUpscaleEngine}.
+     */
     byte[] downscaleImage(byte[] data, int scaleFactor) {
         try {
             java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(data));
-            if (img == null) {
+            if (img == null || scaleFactor <= 1) {
                 return data;
             }
-            int targetW = Math.max(1, img.getWidth() / scaleFactor);
-            int targetH = Math.max(1, img.getHeight() / scaleFactor);
-            java.awt.image.BufferedImage downscaled = new java.awt.image.BufferedImage(targetW, targetH,
-                    img.getColorModel().hasAlpha() ? java.awt.image.BufferedImage.TYPE_INT_ARGB : java.awt.image.BufferedImage.TYPE_INT_RGB);
-            java.awt.Graphics2D g = downscaled.createGraphics();
-            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            g.drawImage(img, 0, 0, targetW, targetH, null);
-            g.dispose();
+            int inW = img.getWidth();
+            int inH = img.getHeight();
+            int outW = Math.max(1, inW / scaleFactor);
+            int outH = Math.max(1, inH / scaleFactor);
+            boolean hasAlpha = img.getColorModel().hasAlpha();
+            int channels = hasAlpha ? 4 : 3;
+
+            double scaleX = (double) inW / outW;
+            double scaleY = (double) inH / outH;
+            float[][] horiz = new float[inH][outW * channels];
+            int[] row = new int[inW];
+
+            // Precompute horizontal taps
+            int[][] xIdx = new int[outW][];
+            double[][] xW = new double[outW][];
+            precomputeCubicAxis(inW, outW, scaleX, xIdx, xW);
+
+            for (int y = 0; y < inH; y++) {
+                img.getRGB(0, y, inW, 1, row, 0, inW);
+                float[] dstRow = horiz[y];
+                for (int ox = 0; ox < outW; ox++) {
+                    int[] idx = xIdx[ox];
+                    double[] wts = xW[ox];
+                    double r = 0, g = 0, b = 0, a = 0;
+                    for (int k = 0; k < idx.length; k++) {
+                        int p = row[idx[k]];
+                        double w = wts[k];
+                        r += ((p >> 16) & 0xFF) * w;
+                        g += ((p >> 8) & 0xFF) * w;
+                        b += (p & 0xFF) * w;
+                        if (hasAlpha) {
+                            a += ((p >>> 24) & 0xFF) * w;
+                        }
+                    }
+                    int base = ox * channels;
+                    dstRow[base] = clampByte(r);
+                    dstRow[base + 1] = clampByte(g);
+                    dstRow[base + 2] = clampByte(b);
+                    if (hasAlpha) {
+                        dstRow[base + 3] = clampByte(a);
+                    }
+                }
+            }
+
+            int[][] yIdx = new int[outH][];
+            double[][] yW = new double[outH][];
+            precomputeCubicAxis(inH, outH, scaleY, yIdx, yW);
+
+            java.awt.image.BufferedImage downscaled = new java.awt.image.BufferedImage(outW, outH,
+                    hasAlpha ? java.awt.image.BufferedImage.TYPE_INT_ARGB : java.awt.image.BufferedImage.TYPE_INT_RGB);
+            int[] outRow = new int[outW];
+            for (int oy = 0; oy < outH; oy++) {
+                int[] idx = yIdx[oy];
+                double[] wts = yW[oy];
+                for (int ox = 0; ox < outW; ox++) {
+                    int base = ox * channels;
+                    double r = 0, g = 0, b = 0, a = 0;
+                    for (int k = 0; k < idx.length; k++) {
+                        float[] srcRow = horiz[idx[k]];
+                        double w = wts[k];
+                        r += srcRow[base] * w;
+                        g += srcRow[base + 1] * w;
+                        b += srcRow[base + 2] * w;
+                        if (hasAlpha) {
+                            a += srcRow[base + 3] * w;
+                        }
+                    }
+                    int ri = Math.round(clampByte(r));
+                    int gi = Math.round(clampByte(g));
+                    int bi = Math.round(clampByte(b));
+                    int ai = hasAlpha ? Math.round(clampByte(a)) : 0xFF;
+                    outRow[ox] = (ai << 24) | (ri << 16) | (gi << 8) | bi;
+                }
+                downscaled.setRGB(0, oy, outW, 1, outRow, 0, outW);
+            }
+
             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
             javax.imageio.ImageIO.write(downscaled, "png", baos);
             return baos.toByteArray();
@@ -329,6 +402,48 @@ public class TaskService {
             log.warn("Downscaling for ground truth failed: {}", e.getMessage());
             return data;
         }
+    }
+
+    private static void precomputeCubicAxis(int inSize, int outSize, double scale, int[][] indices, double[][] weights) {
+        double filterScale = Math.max(1.0, scale);
+        double support = 2.0 * filterScale;
+        for (int o = 0; o < outSize; o++) {
+            double center = (o + 0.5) * scale - 0.5;
+            int left = Math.max(0, (int) Math.ceil(center - support));
+            int right = Math.min(inSize - 1, (int) Math.floor(center + support));
+            int n = Math.max(1, right - left + 1);
+            int[] idx = new int[n];
+            double[] w = new double[n];
+            double sum = 0;
+            for (int i = 0; i < n; i++) {
+                int s = Math.min(inSize - 1, left + i);
+                idx[i] = s;
+                double x = Math.abs((s - center) / filterScale);
+                double wk;
+                if (x < 1.0) {
+                    wk = (1.5 * x - 2.5) * x * x + 1.0;
+                } else if (x < 2.0) {
+                    wk = ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0;
+                } else {
+                    wk = 0.0;
+                }
+                w[i] = wk;
+                sum += wk;
+            }
+            if (sum != 0) {
+                for (int i = 0; i < n; i++) {
+                    w[i] /= sum;
+                }
+            } else {
+                w[0] = 1.0;
+            }
+            indices[o] = idx;
+            weights[o] = w;
+        }
+    }
+
+    private static float clampByte(double v) {
+        return (float) Math.max(0.0, Math.min(255.0, v));
     }
 
     private TaskEntity owned(UUID taskId, String userId) {

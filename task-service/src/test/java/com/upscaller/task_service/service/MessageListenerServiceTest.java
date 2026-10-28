@@ -49,6 +49,14 @@ class MessageListenerServiceTest {
     }
 
     @Test
+    void failedWithLongErrorMessageIsTruncated() {
+        when(repo.updateTaskStatusIfActive(any(), any(), any(), any())).thenReturn(1);
+        String longError = "x".repeat(3000);
+        service.processResult(new ResultMessage(id, "FAILED", null, longError));
+        verify(repo).updateTaskStatusIfActive(id, TaskStatus.FAILED, null, "x".repeat(2048));
+    }
+
+    @Test
     void completedWithOnlyProcessingMsStoresIt() {
         ResultMessage m = new ResultMessage(id, "COMPLETED", "results/x.png", null, null, 500L, null, null);
         TaskEntity t = TaskEntity.builder().id(id).status(TaskStatus.COMPLETED).build();

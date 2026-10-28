@@ -1,0 +1,1 @@
+ALTER TABLE tasks ALTER COLUMN error_message TYPE VARCHAR(2048);

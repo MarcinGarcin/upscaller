@@ -47,6 +47,12 @@ public class MessageListenerService {
         this(taskRepository, null, null, null);
     }
 
+    private static final int MAX_ERROR_LENGTH = 2048;
+
+    private static String truncate(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
+    }
+
     @RabbitListener(queues = "${upscale.topology.results-queue:upscale.results.queue}")
     @Transactional
     public void processResult(ResultMessage resultMessage) {
@@ -55,7 +61,7 @@ public class MessageListenerService {
                 resultMessage.getTaskId(),
                 status,
                 resultMessage.getResultFileKey(),
-                resultMessage.getErrorMessage());
+                truncate(resultMessage.getErrorMessage(), MAX_ERROR_LENGTH));
 
         boolean hasExtraUpdates = status == TaskStatus.COMPLETED
                 || resultMessage.getWorkerId() != null

@@ -30,12 +30,11 @@ public class TaskEntity {
     
     private Integer scaleFactor;
     private String originalFileKey;
-    /** Sanitised client file name (display / download name only; never used in storage keys). */
     private String originalFilename;
     private String resultFileKey;
+    @Column(length = 2048)
     private String errorMessage;
 
-    // --- routing (T-104) ---
     private String routedPool;
     private String modelId;
     private String routingStrategy;
@@ -43,18 +42,15 @@ public class TaskEntity {
     private String routingReason;
     private Long estimatedCostMs;
 
-    // --- analysis & results (T-102, T-109) ---
     @JdbcTypeCode(SqlTypes.JSON)
     private ImageFeatures features;
     private String processedModelId;
     private Long processingMs;
     private Long resultSizeBytes;
-    /** FAST|BALANCED|QUALITY if the user asked for a mode, null for automatic routing. */
     private String requestedProfile;
     @JdbcTypeCode(SqlTypes.JSON)
     private QualityReport quality;
 
-    // --- worker execution & ground truth (TH-06, TH-08) ---
     private Instant startedAt;
     private Instant completedAt;
     private String workerId;

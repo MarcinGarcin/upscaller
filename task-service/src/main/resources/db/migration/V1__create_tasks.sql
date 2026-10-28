@@ -1,4 +1,3 @@
--- ${jsonType}: JSON on H2, JSONB on PostgreSQL (what Hibernate maps SqlTypes.JSON to); see application.yaml / application-docker.yaml
 CREATE TABLE tasks (
     id                  UUID PRIMARY KEY,
     user_id             VARCHAR(255),
