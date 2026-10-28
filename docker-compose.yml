@@ -1,12 +1,36 @@
-version: '3.8'
-
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-upscaller}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-postgres}
+      POSTGRES_DB: postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-upscaller} -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - upscaller-network
+
   rabbitmq:
     image: rabbitmq:3-management
     container_name: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-upscaller}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-change-me-rabbit}
     ports:
       - "5672:5672"
       - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     networks:
       - upscaller-network
 
@@ -15,24 +39,26 @@ services:
     container_name: minio
     command: server /data --console-address ":9001"
     environment:
-      - MINIO_ROOT_USER=minioadmin
-      - MINIO_ROOT_PASSWORD=minioadmin
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-upscaller-minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change-me-minio}
     ports:
       - "9000:9000"
       - "9001:9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     networks:
       - upscaller-network
 
-  api-gateway:
+  model-init:
     build:
-      context: ./api-gateway
-      dockerfile: Dockerfile
-    container_name: api-gateway
-    ports:
-      - "8080:8080"
-    depends_on:
-      - auth-service
-      - task-service
+      context: .
+      dockerfile: scripts/model_export/Dockerfile
+    container_name: model-init
+    volumes:
+      - models:/models
     networks:
       - upscaller-network
 
@@ -43,6 +69,22 @@ services:
     container_name: auth-service
     ports:
       - "8081:8081"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/authdb
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-upscaller}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-change-me-postgres}
+    volumes:
+      - auth-keys:/keys
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8081/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 30
     networks:
       - upscaller-network
 
@@ -54,13 +96,229 @@ services:
     ports:
       - "8082:8082"
     environment:
-      - SPRING_RABBITMQ_HOST=rabbitmq
-      - SPRING_RABBITMQ_PORT=5672
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/taskdb
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-upscaller}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-change-me-postgres}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_DEFAULT_USER:-upscaller}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_DEFAULT_PASS:-change-me-rabbit}
+      MINIO_URL: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-upscaller-minio}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change-me-minio}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://auth-service:8081/oauth2/jwks
+      ROUTING_STRATEGY: ${ROUTING_STRATEGY:-load-aware}
+      ROUTING_WAIT_THRESHOLD_MS: ${ROUTING_WAIT_THRESHOLD_MS:-30000}
+      ROUTING_MANIFEST_PATH: /models/manifest.json
+      MANAGEMENT_PORT: 8092
+    volumes:
+      - models:/models:ro
     depends_on:
-      - rabbitmq
-      - minio
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      model-init:
+        condition: service_completed_successfully
+      auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8092/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 30
     networks:
       - upscaller-network
+
+  worker-fast:
+    build:
+      context: ./inference-worker
+      dockerfile: Dockerfile
+    environment:
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_DEFAULT_USER:-upscaller}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_DEFAULT_PASS:-change-me-rabbit}
+      MINIO_URL: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-upscaller-minio}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change-me-minio}
+      WORKER_MODELS_DIR: /models
+      WORKER_POOL: fast
+      WORKER_INTRAOP_THREADS: ${WORKER_FAST_THREADS:-2}
+      WORKER_QUALITY_METRICS: "true"
+      MANAGEMENT_PORT: 8093
+    volumes:
+      - models:/models:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "${WORKER_FAST_CPUS:-1.0}"
+          memory: "${WORKER_FAST_MEM:-1G}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      model-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8093/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 30
+    networks:
+      - upscaller-network
+
+  worker-standard:
+    build:
+      context: ./inference-worker
+      dockerfile: Dockerfile
+    environment:
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_DEFAULT_USER:-upscaller}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_DEFAULT_PASS:-change-me-rabbit}
+      MINIO_URL: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-upscaller-minio}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change-me-minio}
+      WORKER_MODELS_DIR: /models
+      WORKER_POOL: standard
+      WORKER_INTRAOP_THREADS: ${WORKER_STANDARD_THREADS:-2}
+      WORKER_QUALITY_METRICS: "true"
+      MANAGEMENT_PORT: 8093
+    volumes:
+      - models:/models:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "${WORKER_STANDARD_CPUS:-2.0}"
+          memory: "${WORKER_STANDARD_MEM:-2G}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      model-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8093/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 30
+    networks:
+      - upscaller-network
+
+  worker-heavy:
+    build:
+      context: ./inference-worker
+      dockerfile: Dockerfile
+    environment:
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_DEFAULT_USER:-upscaller}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_DEFAULT_PASS:-change-me-rabbit}
+      MINIO_URL: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-upscaller-minio}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change-me-minio}
+      WORKER_MODELS_DIR: /models
+      WORKER_POOL: heavy
+      WORKER_INTRAOP_THREADS: ${WORKER_HEAVY_THREADS:-4}
+      WORKER_QUALITY_METRICS: "true"
+      MANAGEMENT_PORT: 8093
+    volumes:
+      - models:/models:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "${WORKER_HEAVY_CPUS:-4.0}"
+          memory: "${WORKER_HEAVY_MEM:-4G}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      model-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8093/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 30
+    networks:
+      - upscaller-network
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: api-gateway
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    environment:
+      AUTH_SERVICE_URL: http://auth-service:8081
+      TASK_SERVICE_URL: http://task-service:8082
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://auth-service:8081/oauth2/jwks
+      GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      GATEWAY_RATE_LIMIT_ENABLED: ${GATEWAY_RATE_LIMIT_ENABLED:-true}
+      GATEWAY_TRUST_FORWARDED_FOR: "true"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      task-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 30
+    networks:
+      - upscaller-network
+
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    container_name: client
+    ports:
+      - "${CLIENT_PORT:-3000}:80"
+    environment:
+      API_UPSTREAM: http://api-gateway:8080
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks:
+      - upscaller-network
+
+  dozzle:
+    image: amir20/dozzle:latest
+    container_name: dozzle
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro,z
+    security_opt:
+      - label:disable
+    ports:
+      - "${DOZZLE_PORT:-8888}:8080"
+    restart: unless-stopped
+    networks:
+      - upscaller-network
+
+volumes:
+  postgres-data:
+  auth-keys:
+  models:
 
 networks:
   upscaller-network:
