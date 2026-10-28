@@ -31,3 +31,8 @@ build/
 .vscode/
 
 **/target/
+
+.env
+models/*.onnx
+models/.weights/
+**/.venv/
