@@ -1,0 +1,15 @@
+{
+  "taskId": "123e4567-e89b-12d3-a456-426614174000",
+  "scaleFactor": 2,
+  "originalFileKey": "uploads/123e4567-e89b-12d3-a456-426614174000/input.png",
+  "referenceFileKey": null,
+  "groundTruth": null,
+  "modelId": "compact-x2",
+  "profile": "BALANCED",
+  "routingReason": "explicit",
+  "features": {
+    "edgeDensity": 0.12,
+    "laplacianVariance": 150.5
+  },
+  "outputFormat": "png"
+}

@@ -1,0 +1,23 @@
+{
+  "taskId": "123e4567-e89b-12d3-a456-426614174000",
+  "status": "COMPLETED",
+  "resultFileKey": "results/123e4567-e89b-12d3-a456-426614174000/output.png",
+  "errorMessage": null,
+  "modelId": "compact-x2",
+  "processingMs": 120,
+  "workerId": "worker-fast-pod-1",
+  "startedAt": "2026-10-14T20:00:00Z",
+  "completedAt": "2026-10-14T20:00:00.120Z",
+  "quality": {
+    "psnrVsBicubic": 32.5,
+    "ssimVsBicubic": 0.92,
+    "psnrRoundTrip": 38.1,
+    "ssimRoundTrip": 0.96,
+    "psnrVsReference": null,
+    "ssimVsReference": null,
+    "outputLaplacianVariance": null,
+    "outputEdgeDensity": null,
+    "outputNoiseEstimate": null
+  },
+  "resultSizeBytes": 204800
+}
