@@ -10,10 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
-/**
- * Rejects requests whose declared {@code Content-Length} exceeds {@code gateway.max-request-bytes}
- * with a JSON 413, before any body is proxied upstream.
- */
+
 @Component
 public class RequestSizeFilter implements GlobalFilter, Ordered {
 
@@ -25,7 +22,7 @@ public class RequestSizeFilter implements GlobalFilter, Ordered {
 
     @Override
     public int getOrder() {
-        return -20; // before RateLimitFilter (-10): oversized bodies must not consume tokens
+        return -20; 
     }
 
     @Override

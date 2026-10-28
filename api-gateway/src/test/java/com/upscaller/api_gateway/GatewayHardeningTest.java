@@ -169,7 +169,6 @@ class GatewayHardeningTest {
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
                 .exchange().expectStatus().isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
 
-        // Different IP via X-Forwarded-For is not yet limited
         client.post().uri("/api/v1/auth/login")
                 .header("X-Forwarded-For", "198.51.100.99")
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")

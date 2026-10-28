@@ -15,9 +15,8 @@ import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.util.concurrent.TimeoutException;
 
-/** Turns every unhandled gateway error into the JSON error format (no bare 500 / HTML pages). */
 @Component
-@Order(-2) // ahead of Spring Boot's DefaultErrorWebExceptionHandler (-1)
+@Order(-2)
 public class GatewayErrorHandler implements ErrorWebExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GatewayErrorHandler.class);

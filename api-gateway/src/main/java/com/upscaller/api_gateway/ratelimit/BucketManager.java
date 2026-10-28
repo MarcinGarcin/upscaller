@@ -12,7 +12,6 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class BucketManager {
 
-    /** Outcome of a token consumption; {@code retryAfterSeconds} is 0 when allowed, otherwise &gt;= 1. */
     public record Decision(boolean allowed, long retryAfterSeconds) {}
 
     private final Map<String, Bucket> cache = new ConcurrentHashMap<>();
