@@ -21,7 +21,6 @@ import java.security.spec.RSAPublicKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 
-/** Builds the persistent RSA signing key from configuration. */
 public final class RsaKeyLoader {
 
     private static final Logger log = LoggerFactory.getLogger(RsaKeyLoader.class);
@@ -29,9 +28,6 @@ public final class RsaKeyLoader {
     private RsaKeyLoader() {
     }
 
-    /**
-     * @param devMode when true and no key is configured, an ephemeral key is generated (tokens are invalidated on restart)
-     */
     public static RSAKey load(JwtKeyProperties props, boolean devMode) {
         try {
             String priv = blankToNull(props.getPrivateKey());

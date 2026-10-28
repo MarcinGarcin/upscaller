@@ -10,21 +10,27 @@ spring:
   jpa:
     open-in-view: false
     hibernate:
-      # The schema is owned by Flyway (src/main/resources/db/migration); Hibernate only checks it.
       ddl-auto: validate
   flyway:
     enabled: true
-    # Databases created by the old ddl-auto=update setup are adopted as version 1.
     baseline-on-migrate: true
     baseline-version: 1
 
 auth:
   jwt:
-    # PEM text or file path. Required unless the 'dev' profile is active (ephemeral key + warning).
     private-key: ${AUTH_JWT_PRIVATE_KEY:}
     public-key: ${AUTH_JWT_PUBLIC_KEY:}
     key-id: ${AUTH_JWT_KEY_ID:}
-    # Create the key pair at the configured file paths if missing (persist it on a volume).
     generate-if-missing: ${AUTH_JWT_GENERATE_IF_MISSING:false}
     issuer: ${AUTH_JWT_ISSUER:http://localhost:8081}
     expires-in-seconds: ${AUTH_JWT_EXPIRES_IN:3600}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
